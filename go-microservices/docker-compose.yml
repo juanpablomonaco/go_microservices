@@ -1,0 +1,145 @@
+version: '3.8'
+services:
+  users-db:
+    image: postgres:15-alpine
+    container_name: users-db
+    environment:
+      POSTGRES_DB: users_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - users_db_data:/var/lib/postgresql/data
+      - ./user-service/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d users_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  books-db:
+    image: postgres:15-alpine
+    container_name: books-db
+    environment:
+      POSTGRES_DB: books_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"
+    volumes:
+      - books_db_data:/var/lib/postgresql/data
+      - ./book-service/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d books_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  orders-db:
+    image: postgres:15-alpine
+    container_name: orders-db
+    environment:
+      POSTGRES_DB: orders_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5434:5432"
+    volumes:
+      - orders_db_data:/var/lib/postgresql/data
+      - ./order-service/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - microservices-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    container_name: user-service
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@users-db:5432/users_db?sslmode=disable
+      JWT_SECRET: super-secret-key-change-in-production-min-32-chars
+      JWT_DURATION: 24h
+      PORT: "8080"
+    depends_on:
+      users-db:
+        condition: service_healthy
+    networks:
+      - microservices-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  book-service:
+    build:
+      context: .
+      dockerfile: ./book-service/Dockerfile
+    container_name: book-service
+    ports:
+      - "8081:8081"
+      - "9091:9091"
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@books-db:5432/books_db?sslmode=disable
+      PORT: "8081"
+      GRPC_PORT: "9091"
+    depends_on:
+      books-db:
+        condition: service_healthy
+    networks:
+      - microservices-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  order-service:
+    build:
+      context: .
+      dockerfile: ./order-service/Dockerfile
+    container_name: order-service
+    ports:
+      - "8082:8082"
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@orders-db:5432/orders_db?sslmode=disable
+      JWT_SECRET: super-secret-key-change-in-production-min-32-chars
+      PORT: "8082"
+      BOOK_SERVICE_URL: http://book-service:8081
+      BOOK_SERVICE_GRPC_ADDR: book-service:9091
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      book-service:
+        condition: service_healthy
+    networks:
+      - microservices-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+networks:
+  microservices-net:
+    driver: bridge
+
+volumes:
+  users_db_data:
+  books_db_data:
+  orders_db_data:
